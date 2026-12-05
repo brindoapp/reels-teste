@@ -84,7 +84,14 @@ def achar_ig(conta, token, pagina=False):
     raise SystemExit(f"{conta}: o token não enxerga o Instagram @{usuario} (páginas: {[p.get('name') for p in pags.get('data', [])]})")
 
 
+def hoje_brt():
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - 3 * 3600))
+
+
 def postar(conta):
+    trava = os.path.join(pasta(conta), "bloqueio.txt")
+    if os.path.exists(trava) and open(trava).read().strip() == hoje_brt():
+        print(f"{conta}: Instagram bloqueou hoje por ações demais; volto amanhã"); return
     pend = fila(conta)
     if not pend:
         print(f"{conta}: fila vazia"); return
@@ -92,8 +99,14 @@ def postar(conta):
     ig, token = acesso(conta)
     if not token: return
     url = f"{SITE}/contas/{conta}/midia/{urllib.parse.quote(arquivo)}"
-    c = chamar("POST", f"{ig}/media", media_type="REELS", video_url=url, caption=legenda,
-               trial_params=json.dumps(TRIAL), access_token=token)
+    try:
+        c = chamar("POST", f"{ig}/media", media_type="REELS", video_url=url, caption=legenda,
+                   trial_params=json.dumps(TRIAL), access_token=token)
+    except SystemExit as e:
+        # Insistir no mesmo dia conta como mais ação e prolonga o bloqueio.
+        if "too many actions" not in str(e).lower(): raise
+        open(trava, "w").write(hoje_brt())
+        print(f"{conta}: Instagram bloqueou por ações demais; parado até amanhã"); return
     cid = c["id"]
     for _ in range(60):  # o Instagram processa o vídeo antes de deixar publicar
         st = chamar("GET", cid, fields="status_code,status", access_token=token)
