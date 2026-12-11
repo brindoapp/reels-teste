@@ -202,13 +202,35 @@ def outliers(u, posts):
             for p in posts if p.get("like_count", 0) >= 3 * normal]
 
 
+SERIO = ("morre", "faleceu", "luto", "doen", "hospital", "câncer", "cancer", "depress", "ansiedade", "suicid", "ajuda",
+         "triste", "chorei", "chorando", "saudade d", "perdi ", "sozinh")
+NEGATIVO = ("ruim", "horr", "chato", "lixo", "feio", "fake", "golpe", "desafin", "não gostei", "nao gostei", "pior",
+            "vergonha", "ridícul", "ridicul", "odeio", "bosta", "merda", "porcaria", "credo")
+ELOGIO = ("lind", "top", "parab", "voz", "maravilh", "perfeit", "incr", "talent", "sensacional", "amei", "amo ", "arras",
+          "brab", "melhor", "sucesso", "demais", "show", "linda música", "musicão", "modão", "bonit", "lindo", "fod",
+          "espetac", "massa", "que música", "que musica", "👏", "🔥", "😍", "🥰", "🤩", "💯", "🙌")
+RISO = ("kkk", "kkkk", "rsrs", "haha", "hahaha", "😂", "🤣", "😅", "😆")
+CORACAO = ("❤", "♥", "💙", "💚", "💛", "🧡", "💜", "🤍", "🖤", "💕", "💖", "💗", "😘")
+AGRADECE = ["Muito obrigado! ❤️ Segue a gente 🤠", "Obrigado pelo carinho! 🙏❤️", "Obrigado pelo elogio! Segue a gente que vem mais 🎶",
+            "Valeu demais! ❤️🤠", "Muito obrigado pelo comentário! 🙏 Segue a gente ❤️", "Obrigadão! ❤️"]
+RIR = ["😂😂", "Kkkkkk 😂", "😂😂😂", "Kkkkk né 😂"]
+
+
 def resposta_para(texto, palavras, respostas):
-    """(mensagem do direct ou None, resposta pública)."""
+    """(mensagem do direct ou None, resposta pública ou None). Lê o comentário: só responde quando sabe o que é;
+    assunto sério, crítica, pergunta ou texto que não entendeu fica sem resposta automática."""
     t = texto.upper()
     for palavra, msg in palavras:
         if palavra.upper() in t:
             return msg.replace("\\n", "\n"), "Te mandei no direct 🤠"
-    return None, random.choice(respostas)
+    b = texto.lower()
+    if any(x in b for x in SERIO + NEGATIVO) or "?" in b: return None, None
+    if any(x in b for x in ELOGIO): return None, random.choice(AGRADECE)
+    if any(x in b for x in RISO): return None, random.choice(RIR)
+    sobra = "".join(ch for ch in b if ch.isalnum())
+    if any(x in b for x in CORACAO) and not sobra: return None, "❤️"
+    if b.strip().startswith("@") and len(b.split()) <= 3: return None, "😂❤️"  # marcou um amigo
+    return None, None
 
 
 def responder(conta):
@@ -238,7 +260,10 @@ def responder(conta):
                                                  headers={"Content-Type": "application/json"})
                     urllib.request.urlopen(req, timeout=60).read()
                 except Exception as e:  # sem permissão de mensagens ainda: responde só em público
-                    print(f"direct falhou ({e})"); publica = random.choice(respostas)
+                    print(f"direct falhou ({e})"); publica = None
+            if not publica:  # não entendeu ou é assunto sério: não responde qualquer coisa
+                anotar(conta, "respondidos.tsv", c["id"], time.strftime("%Y-%m-%d %H:%M"), "sem resposta")
+                feitos.add(c["id"]); print(f"sem resposta automática: {c['text'][:80]!r}"); continue
             chamar("POST", f"{c['id']}/replies", message=publica, access_token=token)
             anotar(conta, "respondidos.tsv", c["id"], time.strftime("%Y-%m-%d %H:%M"), "direct" if direct else "")
             feitos.add(c["id"]); n += 1
@@ -280,6 +305,10 @@ td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left;word-break:break
 
 
 VIRAL_MIN = 50000
+# contra "conteúdo duplicado": corta 0,4 s do começo e 0,3 s do fim, aproxima 7%, cor um pouco mais viva,
+# 3% mais rápido (o tom da música não muda) e sem os dados do arquivo original. Imagem parada, nunca tremendo.
+MUDANCA = ["-vf", "scale=iw*1.07:-2,crop=iw/1.07:ih/1.07,eq=brightness=0.02:saturation=1.08,setpts=PTS/1.03,"
+           "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-af", "atempo=1.03"]
 NAO_REPOSTAR = {"DWICSjREbmS", "DWAVi9-kfNL"}  # Reels com criança: nunca repostar
 
 
@@ -292,12 +321,12 @@ def views_do_post(mid, token):
 
 
 def repostar(conta):
-    """Reels antigos da conta com VIRAL_MIN+ views viram vídeos novos (corta 0,4 s do começo e aproxima 4%) na frente da fila.
+    """Reels antigos da conta com VIRAL_MIN+ views viram vídeos novos (ver MUDANCA) na frente da fila.
     A fila anterior vai para fila-pausada.tsv."""
     import subprocess, tempfile
     ig, token = acesso(conta)
     if not token: return
-    feitos = {l[0] for l in ler_tsv(conta, "feitos.tsv")} | {l[0] for l in ler_tsv(conta, "fila.tsv")}
+    feitos = {l[0] for l in ler_tsv(conta, "feitos.tsv")}  # o que ainda está na fila é refeito
     virais, url = [], f"{ig}/media"
     params = dict(fields="id,permalink,caption,media_type,media_url,timestamp", limit=50, access_token=token)
     while url:
@@ -318,10 +347,11 @@ def repostar(conta):
     for v, cod, m in virais:
         bruto, saida = os.path.join(tmp, "b.mp4"), os.path.join(pasta(conta), "midia", f"rp_{cod}.mp4")
         urllib.request.urlretrieve(m["media_url"], bruto)
-        ok = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "0.4", "-i", bruto,
-                             "-vf", "scale=iw*1.04:-2,crop=iw/1.04:ih/1.04,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-                             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", saida]).returncode == 0
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", bruto],
+                                   capture_output=True, text=True).stdout or 0)
+        ok = dur > 3 and subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "0.4", "-t", f"{dur - 0.7:.2f}", "-i", bruto,
+                             *MUDANCA, "-map_metadata", "-1", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", saida]).returncode == 0
         if not ok: print(f"{cod}: não converteu"); continue
         legenda = (m.get("caption") or "").replace("\t", " ").replace("\r", "")
         novas.append(f"rp_{cod}.mp4\t{legenda.replace(chr(10), chr(92) + 'n')}\trepost")
@@ -330,7 +360,7 @@ def repostar(conta):
     if not novas:
         print(f"{conta}: nenhum Reel novo com {VIRAL_MIN}+ views"); return
     p = os.path.join(pasta(conta), "fila.tsv")
-    antiga = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+    antiga = "".join(l for l in open(p, encoding="utf-8") if not l.startswith("rp_")) if os.path.exists(p) else ""
     with open(os.path.join(pasta(conta), "fila-pausada.tsv"), "a", encoding="utf-8") as f: f.write(antiga)
     with open(p, "w", encoding="utf-8") as f: f.write("\n".join(novas) + "\n")
     print(f"{conta}: {len(novas)} reposts na fila; fila anterior em fila-pausada.tsv")
@@ -352,7 +382,13 @@ def test():
     assert top[0][0] == "b.mp4" and por_tema[0] == ("sem tema", 150, 1), (top, por_tema)
     assert [o[1] for o in outliers("u", [{"like_count": 10, "permalink": "p"}] * 5 + [{"like_count": 90, "permalink": "viral"}])] == ["viral"]
     assert resposta_para("quero o modão!", [("MODÃO", "toma")], ["oi"]) == ("toma", "Te mandei no direct 🤠")
-    assert resposta_para("kkk", [("MODÃO", "toma")], ["oi"]) == (None, "oi")
+    assert resposta_para("kkk", [("MODÃO", "toma")], ["oi"])[1] in RIR
+    assert resposta_para("Que voz linda, parabéns", [], [])[1] in AGRADECE
+    assert resposta_para("perdi meu pai ontem, essa música me lembra ele kkk", [], []) == (None, None)
+    assert resposta_para("quando vem pra Campinas?", [], []) == (None, None)
+    assert resposta_para("❤️❤️", [], []) == (None, "❤️")
+    assert resposta_para("muito ruim kkk", [], []) == (None, None)
+    assert resposta_para("concordo com o texto", [], []) == (None, None)
     open(os.path.join(d, "contas", "x", "usuario.txt"), "w").write("@dupla")
     assert chamada("x", 0) == "Segue a gente 👉 @dupla" and chamada("x", 1) != chamada("x", 0)
     painel("x"); assert os.path.exists(os.path.join(d, "contas", "x", "painel.html"))
