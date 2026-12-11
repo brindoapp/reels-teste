@@ -1,0 +1,25 @@
+name: Listar videos
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: postar
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      IG_USER_ID_LEELEO: ${{ secrets.IG_USER_ID_LEELEO }}
+      IG_TOKEN_LEELEO: ${{ secrets.IG_TOKEN_LEELEO }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python robo.py listar leeleo
+      - name: Guardar
+        run: |
+          git config user.name "robo-reels"
+          git config user.email "robo-reels@users.noreply.github.com"
+          git add contas/*/todos.tsv
+          git diff --cached --quiet || (git commit -m "listar $(date -u +%F_%H%M)" && git pull --rebase && git push)

@@ -366,6 +366,30 @@ def repostar(conta):
     print(f"{conta}: {len(novas)} reposts na fila; fila anterior em fila-pausada.tsv")
 
 
+def listar(conta):
+    """Todos os vídeos da conta (Reels de teste inclusive) com views e curtidas em todos.tsv, para escolher o que refazer."""
+    ig, token = acesso(conta)
+    if not token: return
+    linhas, url = [], f"{ig}/media"
+    params = dict(fields="id,permalink,caption,media_type,media_url,timestamp,like_count,comments_count", limit=50, access_token=token)
+    while url:
+        r = chamar("GET", url, **params)
+        for m in r.get("data", []):
+            if m.get("media_type") != "VIDEO": continue
+            cod = m["permalink"].rstrip("/").split("/")[-1]
+            leg = (m.get("caption") or "").replace("\t", " ").replace("\r", "").replace("\n", " / ")[:120]
+            linhas.append((views_do_post(m["id"], token), cod, m.get("like_count", 0), m.get("timestamp", ""), leg, m.get("media_url", "")))
+        prox = r.get("paging", {}).get("next")
+        url, params = None, {}
+        if prox:
+            caminho, q = prox.split("?", 1)
+            url, params = caminho.split("/", 4)[4], dict(urllib.parse.parse_qsl(q))
+    linhas.sort(key=lambda x: -x[0])
+    with open(os.path.join(pasta(conta), "todos.tsv"), "w", encoding="utf-8") as f:
+        f.write("".join("\t".join(map(str, l)) + "\n" for l in linhas))
+    print(f"{conta}: {len(linhas)} vídeos em todos.tsv")
+
+
 def test():
     import tempfile, shutil
     global AQUI
@@ -396,7 +420,7 @@ def test():
 
 
 if __name__ == "__main__":
-    comandos = {"postar": postar, "metricas": metricas, "radar": radar, "responder": responder, "painel": painel, "repostar": repostar}
+    comandos = {"postar": postar, "metricas": metricas, "radar": radar, "responder": responder, "painel": painel, "repostar": repostar, "listar": listar}
     if sys.argv[1:] == ["--test"]: test()
     elif len(sys.argv) == 3 and sys.argv[1] in comandos: comandos[sys.argv[1]](sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "fila":
