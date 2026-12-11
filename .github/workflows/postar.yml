@@ -1,9 +1,12 @@
 name: Postar Reels de teste
 on:
-  schedule:  # 3 por dia (12h, 18h e 21h de Brasília = UTC-3); mais que isso dava bloqueio por ações demais
+  schedule:  # 6 por dia (9h, 12h, 15h, 18h, 20h e 22h de Brasília = UTC-3), pedido do dono em 11/12; se bloquear, para até o dia seguinte
+    - cron: "0 12 * * *"
     - cron: "0 15 * * *"
+    - cron: "0 18 * * *"
     - cron: "0 21 * * *"
-    - cron: "0 0 * * *"
+    - cron: "0 23 * * *"
+    - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
       conta:

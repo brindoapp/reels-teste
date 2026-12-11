@@ -5,6 +5,7 @@
   python robo.py metricas <conta>    -> métricas dos Reels (24 h depois), ranking, ranking por tema (teste A/B) e seguidores
   python robo.py radar <conta>       -> posts que bombaram nos perfis de contas/<conta>/radar.txt
   python robo.py responder <conta>   -> responde comentários novos; palavra-chave de palavras.tsv manda mensagem no direct
+  python robo.py repostar <conta>    -> baixa os Reels da conta com 50 mil views ou mais, muda um pouco e põe na frente da fila
   python robo.py painel <conta>      -> gera contas/<conta>/painel.html e manda o resumo no Telegram (se configurado)
   python robo.py --test
 
@@ -111,7 +112,9 @@ def postar(conta):
     for _ in range(60):  # o Instagram processa o vídeo antes de deixar publicar
         st = chamar("GET", cid, fields="status_code,status", access_token=token)
         if st.get("status_code") == "FINISHED": break
-        if st.get("status_code") in ("ERROR", "EXPIRED"): raise SystemExit(f"{arquivo}: {st}")
+        if st.get("status_code") in ("ERROR", "EXPIRED"):  # pula o vídeo para não travar a fila
+            anotar(conta, "feitos.tsv", arquivo, "falhou", time.strftime("%Y-%m-%d %H:%M"))
+            print(f"{arquivo}: o Instagram recusou o vídeo ({st}); pulado"); return
         time.sleep(10)
     else:
         raise SystemExit(f"{arquivo}: o Instagram não terminou de processar em 10 min")
@@ -276,6 +279,63 @@ td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left;word-break:break
         urllib.request.urlopen(f"https://api.telegram.org/bot{tg}/sendMessage", data=urllib.parse.urlencode({"chat_id": chat, "text": resumo}).encode(), timeout=60)
 
 
+VIRAL_MIN = 50000
+NAO_REPOSTAR = {"DWICSjREbmS", "DWAVi9-kfNL"}  # Reels com criança: nunca repostar
+
+
+def views_do_post(mid, token):
+    try:
+        r = chamar("GET", f"{mid}/insights", metric="views", access_token=token)
+        return r["data"][0]["values"][0]["value"]
+    except (SystemExit, KeyError, IndexError):
+        return 0
+
+
+def repostar(conta):
+    """Reels antigos da conta com VIRAL_MIN+ views viram vídeos novos (corta 0,4 s do começo e aproxima 4%) na frente da fila.
+    A fila anterior vai para fila-pausada.tsv."""
+    import subprocess, tempfile
+    ig, token = acesso(conta)
+    if not token: return
+    feitos = {l[0] for l in ler_tsv(conta, "feitos.tsv")} | {l[0] for l in ler_tsv(conta, "fila.tsv")}
+    virais, url = [], f"{ig}/media"
+    params = dict(fields="id,permalink,caption,media_type,media_url,timestamp", limit=50, access_token=token)
+    while url:
+        r = chamar("GET", url, **params)
+        for m in r.get("data", []):
+            if m.get("media_type") != "VIDEO" or not m.get("media_url"): continue
+            cod = m["permalink"].rstrip("/").split("/")[-1]
+            if cod in NAO_REPOSTAR or f"rp_{cod}.mp4" in feitos: continue
+            v = views_do_post(m["id"], token)
+            if v >= VIRAL_MIN: virais.append((v, cod, m))
+        prox = r.get("paging", {}).get("next")  # o link do próximo já traz os parâmetros
+        url, params = None, {}
+        if prox:
+            caminho, q = prox.split("?", 1)
+            url, params = caminho.split("/", 4)[4], dict(urllib.parse.parse_qsl(q))
+    virais.sort(key=lambda x: -x[0])
+    novas, tmp = [], tempfile.mkdtemp()
+    for v, cod, m in virais:
+        bruto, saida = os.path.join(tmp, "b.mp4"), os.path.join(pasta(conta), "midia", f"rp_{cod}.mp4")
+        urllib.request.urlretrieve(m["media_url"], bruto)
+        ok = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "0.4", "-i", bruto,
+                             "-vf", "scale=iw*1.04:-2,crop=iw/1.04:ih/1.04,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+                             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", saida]).returncode == 0
+        if not ok: print(f"{cod}: não converteu"); continue
+        legenda = (m.get("caption") or "").replace("\t", " ").replace("\r", "")
+        novas.append(f"rp_{cod}.mp4\t{legenda.replace(chr(10), chr(92) + 'n')}\trepost")
+        anotar(conta, "virais.tsv", cod, v, m.get("timestamp", ""), f"rp_{cod}.mp4")
+        print(f"{cod}: {v} views -> rp_{cod}.mp4")
+    if not novas:
+        print(f"{conta}: nenhum Reel novo com {VIRAL_MIN}+ views"); return
+    p = os.path.join(pasta(conta), "fila.tsv")
+    antiga = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+    with open(os.path.join(pasta(conta), "fila-pausada.tsv"), "a", encoding="utf-8") as f: f.write(antiga)
+    with open(p, "w", encoding="utf-8") as f: f.write("\n".join(novas) + "\n")
+    print(f"{conta}: {len(novas)} reposts na fila; fila anterior em fila-pausada.tsv")
+
+
 def test():
     import tempfile, shutil
     global AQUI
@@ -300,7 +360,7 @@ def test():
 
 
 if __name__ == "__main__":
-    comandos = {"postar": postar, "metricas": metricas, "radar": radar, "responder": responder, "painel": painel}
+    comandos = {"postar": postar, "metricas": metricas, "radar": radar, "responder": responder, "painel": painel, "repostar": repostar}
     if sys.argv[1:] == ["--test"]: test()
     elif len(sys.argv) == 3 and sys.argv[1] in comandos: comandos[sys.argv[1]](sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "fila":
