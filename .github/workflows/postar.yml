@@ -1,12 +1,8 @@
 name: Postar Reels de teste
 on:
-  schedule:  # 6 por dia (9h, 12h, 15h, 18h, 20h e 22h de Brasília = UTC-3), pedido do dono em 11/12; se bloquear, para até o dia seguinte
-    - cron: "0 12 * * *"
-    - cron: "0 15 * * *"
-    - cron: "0 18 * * *"
-    - cron: "0 21 * * *"
+  schedule:  # 2 por dia (11h e 20h de Brasília = UTC-3), decisão do dono em 20/12: o Instagram só aceitava 2 por dia e o resto dava erro
+    - cron: "0 14 * * *"
     - cron: "0 23 * * *"
-    - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
       conta:
